@@ -13,7 +13,7 @@
 [![Tailwind](https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
 
-[Overview](#-overview) · [Screenshots](#-screenshots) · [Features](#-features) · [Architecture](#-architecture) · [Model Results](#-model-results) · [Data Transparency](#-data-transparency) · [Setup](#-local-setup) · [API](#-api-reference) · [Team](#-team)
+[Overview](#-overview) · [Screenshots](#-screenshots) · [Features](#-features) · [Architecture](#-architecture) · [Model Results](#-model-results) · [Data Transparency](#-data-transparency) · [Setup](#-local-setup) · [Testing](#-testing) · [API](#-api-reference) · [Team](#-team--contributions)
 
 </div>
 
@@ -28,7 +28,7 @@ Commercial EV charging stations can draw enough power in a short window to overl
 | **Problem** | Sudden EV charging surges can breach the 250 kW transformer limit |
 | **Solution** | 2-hour-ahead forecasting, surge risk banding, explainable predictions, and demand-response tariffs |
 | **Models** | Monotonic XGBoost (deployed) with TreeSHAP, PyTorch LSTM (benchmark) |
-| **Stack** | React 19 + TypeScript + Tailwind, FastAPI, SQLite, JWT auth |
+| **Stack** | React 19 + TypeScript + Tailwind, FastAPI, SQLite, JWT auth, Docker |
 | **Context** | Commercial EV Depot 2-Hour Demand Response & Overload Protection |
 
 **Surge risk bands (against 250 kW capacity):** 🟢 Normal below 65% (1.00x) · 🟡 Warning 65 to 80% (1.20x) · 🔴 Critical 80 to 95% (1.45x) · ⚠️ Severe ≥95% (1.80x)
@@ -37,19 +37,28 @@ Commercial EV charging stations can draw enough power in a short window to overl
 
 ## 📸 Screenshots
 
-### Control Center: live forecast, capacity gauge, surge risk and tariff
+### Control Center: live forecast, 80% interval, capacity gauge, surge risk and tariff
 ![Control Center](docs/screenshots/control-center.png)
+
+### Control Center under a Critical scenario: elevated tariff, bay throttling and incident log
+![Control Center, Critical state](docs/screenshots/control-center-critical.png)
 
 ### SHAP Explainability: why the model predicted this number
 ![SHAP Explainability](docs/screenshots/shap.png)
 
-### Sandbox: what-if stress testing
+### Model comparison: XGBoost vs LSTM on the same held-out rows
+![Model Comparison](docs/screenshots/shap-model-comparison.png)
+
+### Global feature importance: what drives the model across the whole test split
+![Global SHAP Importance](docs/screenshots/global-shap.png)
+
+### Sandbox: what-if stress testing and bay-level mitigation
 ![Sandbox](docs/screenshots/sandbox.png)
 
 ### Batch Analysis: CSV upload and bulk 2-hour-ahead prediction
 ![Batch Analysis](docs/screenshots/batch.png)
 
-### Vehicle Tariff Lab: category-based demand-response pricing
+### Vehicle Tariff Lab: category-based demand-response pricing and cost estimator
 ![Vehicle Tariff Lab](docs/screenshots/tariff-lab.png)
 
 ---
@@ -64,23 +73,25 @@ Commercial EV charging stations can draw enough power in a short window to overl
 - Surge risk status with dynamic tariff multipliers (1.00x, 1.20x, 1.45x, 1.80x)
 - Mitigation panel showing throttled bays (capped at 60 kW per stall), or a readiness preview when load is normal
 - **Persistent SQLite Incident Log** tracking past surge alerts and mitigations
+- All timestamps shown in station-local time (IST)
 
 ### 2. SHAP Explainability
 - **Local Attribution (Waterfall)**: TreeSHAP waterfall from base value to final prediction, one bar per feature
-- **Global Feature Importance**: Dataset-wide mean absolute SHAP attributions ($E[|\phi_j|]$) ranking all 17 drivers by predictive power
+- **Global Feature Importance**: mean absolute SHAP attributions ($E[|\phi_j|]$) over a sample of the held-out test split, ranking all 17 drivers and grouping them by category (temporal, historical, physical, weather, grid)
 - Additivity check in the UI: base value + sum of 17 SHAP values = model prediction
 - Auto-generated sentence naming the top contributing drivers
-- XGBoost vs LSTM comparison table (MAE, RMSE, surge recall, latency)
+- XGBoost vs LSTM comparison table (MAE, RMSE, critical and early-warning recall, latency)
 
 ### 3. Sandbox (what-if simulation)
 - Sliders for temperature change, traffic surge percentage, and forced stall outages (0 to 8 bays)
+- **Rule-based stress simulator (physics heuristic)**: it is separate from the XGBoost forecast and its results are not model predictions
 - Backend simulation returns baseline vs simulated load and the mitigation dispatched
 - 8-bay status matrix: Active, Throttled, Shed, Idle
 - Control Center switches to a clearly marked "Simulation Active" view while a scenario is applied
 
 ### 4. Batch Analysis
 - Upload a telemetry CSV and get vectorized predictions for every row
-- Summary stats, actual vs predicted chart (aligned to the 2-hour horizon), and a results table
+- Summary stats, actual vs predicted chart (aligned to the 2-hour horizon, critical events highlighted), and a results table in IST
 - Download the annotated results as CSV
 
 ### 5. Vehicle Tariff Lab
@@ -91,6 +102,9 @@ Demand-response pricing by vehicle category, linked to the current surge state:
 | 1 | Two-wheeler EV | 0.85x | 1.2 kW |
 | 2 | Standard 4W EV | 1.00x | 7.2 kW |
 | 3 | DC fast charging | 1.35x | 45 kW |
+
+- **Session Cost Estimator**: instant billing estimate for a chosen vehicle category and energy amount (illustrative base rate of ₹12.00/kWh)
+- **Tariff Multiplier vs Grid Load** policy curve from 0% to 100% capacity utilization, with the current load marked
 
 ### 6. Security and reporting
 - JWT authentication (HS256) with bcrypt password hashing
@@ -175,6 +189,8 @@ Evaluated on the exact same 9,210 sequence-aligned test instances (requiring an 
 - XGBoost supports mathematically enforced monotone constraints to prevent counter-intuitive forecast drops during load surges.
 - XGBoost enables stateless single-row HTTP inference without maintaining a multi-step sequence buffer in memory.
 
+> Latency figures were measured on a development laptop CPU and vary between runs. The LSTM figure excludes building the 8-step sequence history, which the live ingestion pipeline does not maintain.
+
 ### Alert Rule Definitions
 - **Rule A (Surge Alert / Critical)**: Actual or forecast load $\ge 200.0\text{ kW}$ (80% of 250 kW transformer capacity). Triggers automated throttling and critical tariff escalation. High precision (84.7%) avoids disruptive false alarms.
 - **Rule B (Early Warning / Advisory)**: Forecast load $\ge 162.5\text{ kW}$ (65% of 250 kW transformer capacity). Intentionally calibrated for ultra-high recall (99.6%) to give operators a 2-hour lead time before a potential overload occurs.
@@ -190,10 +206,12 @@ An empirical 80% prediction interval is calibrated on validation residuals acros
 Partial monotonicity is enforced on 7 features (`load_lag_15m`, `load_lag_30m`, `load_lag_45m`, `load_lag_60m`, `rolling_mean_60m`, `load_anomaly`, `lag_trend`) using XGBoost `monotone_constraints`. Property testing across 300 random test samples with $\max(\text{lag}) \le 190\text{ kW}$ swept $0\text{ to }+100\text{ kW}$ yields **0 violations** when all 4 lags are swept together. Sweeping `load_lag_15m` alone yields a minor drop ($< 3.5\text{ kW}$) because `rolling_std_60m` is unconstrained.
 
 ### Key Limitations
-1. **Synthetic Telemetry**: Indian public commercial EV telemetry is not publicly available; data is generated using `generator_v2.py` (730 days / 70,080 timestamps at 15-min intervals, station-local time, seed 42) parameterized for an 8-bay fast-charging depot.
-2. **Event Day Sample**: The 110-day test set contains 9 event days (153 evening peak steps between 17:00 and 21:00).
-3. **Stateless Live Inference**: The live API runs single-step inference; the LSTM benchmark window (seq_len=8) is evaluated offline.
-4. **Tariff Simulation**: Dynamic tariffs are simulated for demand-response demonstration and not yet wired to live OCPP 2.0.1 chargers.
+1. **Synthetic Telemetry**: Indian public commercial EV telemetry is not publicly available; data is generated using `generator_v2.py` (730 days / 70,080 timestamps at 15-min intervals, station-local time, seed 42) parameterized for an 8-bay fast-charging depot. Metrics therefore show how well the pipeline recovers the generator's structure, not real-world accuracy.
+2. **Time Features Dominate**: Because the synthetic data is strongly periodic, time-of-day features carry about 60% of the attribution. On real station data, the lag features are expected to matter more.
+3. **Event Day Sample**: The 110-day test set contains 9 event days (153 evening peak steps between 17:00 and 21:00).
+4. **Stateless Live Inference**: The live API runs single-step inference; the LSTM benchmark window (seq_len=8) is evaluated offline.
+5. **Heuristic Sandbox**: The Sandbox is a rule-based simulator, not a model-driven forecast.
+6. **Tariff Simulation**: Dynamic tariffs are simulated for demand-response demonstration and not yet wired to live OCPP 2.0.1 chargers.
 
 For complete mathematical definitions, feature tables, and reproduction commands, see [docs/MODEL_V2.md](docs/MODEL_V2.md).
 
@@ -204,8 +222,8 @@ For complete mathematical definitions, feature tables, and reproduction commands
 | Signal | Source |
 |---|---|
 | Ambient temperature | **Live and real**, from Open-Meteo API for Mumbai (19.0760 N, 72.8777 E), cached 10 minutes (rendered as live chip in header) |
-| Charging load, traffic index, grid frequency, active plugs | **Synthetic**, generated by `generator_v2.py` (seed 42, 730 days) |
-| Scenario Presets | **Curated canonical inputs** (Nominal Midday, Evening Rush, Heatwave Peak, Monsoon Lull) |
+| Charging load, traffic index, grid frequency (50 Hz nominal), active plugs | **Synthetic**, generated by `generator_v2.py` (seed 42, 730 days) |
+| Scenario Presets | **Curated canonical inputs** (Nominal Midday, Evening Rush, Heatwave Peak, Monsoon Lull), labelled "Simulated telemetry" in the UI |
 
 **17 engineered features:** ambient temperature, traffic inflow index, active plugs, plug delta (15 min), grid frequency, load lags (15, 30, 45, 60 min), rolling mean and std (60 min), cyclical time encodings (hour and day sin/cos), load anomaly (vs train-only hour-of-week table), and lag trend.
 
@@ -231,7 +249,7 @@ Run the entire containerized stack (FastAPI backend + Nginx reverse proxy & Reac
    - **Operator**: `operator` / `operatorpassword123` (Full access, Sandbox simulation, incident audit logs)
    - **Viewer**: `viewer` / `viewerpassword123` (Read-only)
 
-> **Security Note:** `docker-compose.yml` defaults `JWT_SECRET` to `"dev-only-insecure-change-me"`; for production deployments, always set a strong custom key via the `JWT_SECRET` environment variable.
+> **Security Note:** `docker-compose.yml` defaults `JWT_SECRET` to `"dev-only-insecure-change-me"`; for any real deployment, always set a strong custom key via the `JWT_SECRET` environment variable.
 
 4. **Stop and reset:**
    ```bash
@@ -246,7 +264,7 @@ Run the entire containerized stack (FastAPI backend + Nginx reverse proxy & Reac
 
 ### Manual Setup
 
-**Prerequisites:** Python 3.11+, Node.js 18+
+**Prerequisites:** Python 3.12+ (CI runs on 3.13), Node.js 20+
 
 ### 1. Clone
 ```bash
@@ -309,6 +327,18 @@ Sample CSV files for testing the **Batch Analysis** page (`POST /api/v1/predict/
 
 ---
 
+## 🧪 Testing
+
+```bash
+cd backend
+python -m pytest -q                      # backend test suite
+python pipeline/verify_artifacts.py      # 7 model artifact checks
+```
+
+`verify_artifacts.py` checks artifact dimensions, inference sanity, TreeSHAP additivity, monotonicity, interval calibration, metrics parity and an LSTM forward pass. The same checks run in CI, together with a Docker Compose build and smoke test.
+
+---
+
 ## 📡 API Reference
 
 <details>
@@ -322,7 +352,7 @@ Sample CSV files for testing the **Batch Analysis** page (`POST /api/v1/predict/
 | POST | `/api/v1/predict` | Authenticated | 2-hour-ahead load prediction and surge risk |
 | POST | `/api/v1/explain` | Authenticated | TreeSHAP feature attributions |
 | GET | `/api/v1/explain/global` | Authenticated | Global TreeSHAP feature importances across 17 drivers |
-| POST | `/api/v1/simulate` | Operator | What-if grid stress simulation |
+| POST | `/api/v1/simulate` | Operator | What-if grid stress simulation (rule-based heuristic) |
 | GET | `/api/v1/metrics` | Authenticated | XGBoost and LSTM evaluation metrics |
 | POST | `/api/v1/predict/batch` | Authenticated | Batch CSV prediction |
 | GET | `/api/v1/predict/batch/download/{batch_id}` | Authenticated | Download annotated results CSV |
@@ -330,6 +360,7 @@ Sample CSV files for testing the **Batch Analysis** page (`POST /api/v1/predict/
 | DELETE | `/api/v1/incidents` | Operator | Clear persistent incident history |
 | GET | `/api/v1/tariff/vehicle-options` | Authenticated | Vehicle categories and specs |
 | POST | `/api/v1/tariff/vehicle-adjusted` | Authenticated | Vehicle-adjusted tariff rate |
+| GET | `/api/v1/tariff/curve` | Authenticated | Tariff multiplier vs grid load policy curve |
 | GET | `/api/v1/weather/current` | Authenticated | Live temperature from Open-Meteo |
 
 </details>
@@ -342,7 +373,7 @@ Sample CSV files for testing the **Batch Analysis** page (`POST /api/v1/predict/
 ev-surge-predictor/
 ├── docker-compose.yml         # Single-command full-stack container orchestration
 ├── backend/
-│   ├── Dockerfile             # Multi-stage Python 3.11 backend container
+│   ├── Dockerfile             # Python 3.13 slim backend container
 │   ├── app/
 │   │   ├── main.py            # FastAPI entry, CORS, startup seeding
 │   │   ├── api/v1/            # predict, explain, simulate, auth, batch, incidents
@@ -372,8 +403,10 @@ ev-surge-predictor/
 - [ ] Real-time WebSocket telemetry instead of polling
 - [ ] Walk-forward temporal cross-validation for the LSTM
 - [ ] OCPP 2.0.1 integration for real charger throttling
+- [ ] Validation against real anonymised station telemetry
 - [x] Docker Compose for one-command setup
 - [x] Automated tests (pytest, Vitest) and a CI workflow
+- [x] Model v2: autocorrelated synthetic generator, monotone XGBoost, station-local time handling
 - [ ] Cloud deployment with a public demo link
 
 ---
@@ -382,7 +415,7 @@ ev-surge-predictor/
 
 This repository was developed as a collaborative team engineering project.
 
-- **My Contribution:** [Placeholder: Add specific module/system contributions here, e.g., ML forecasting pipeline, TreeSHAP integration, FastAPI backend architecture, and verification suite].
+**Soham Pawar:** Model v2 (synthetic generator, monotone XGBoost, LSTM benchmark, artifact verification suite), station-local time handling (IST), automated tests and CI, accessibility pass, UI regression fixes, and the Global SHAP and Vehicle Tariff Lab pages.
 
 ### Team Members
 | Name |
