@@ -411,11 +411,7 @@ ev-surge-predictor/
 
 ---
 
-## 👥 Team & Contributions
-
-This repository was developed as a collaborative team engineering project.
-
-**Soham Pawar:** Model v2 (synthetic generator, monotone XGBoost, LSTM benchmark, artifact verification suite), station-local time handling (IST), automated tests and CI, accessibility pass, UI regression fixes, and the Global SHAP and Vehicle Tariff Lab pages.
+## 👥 Team 
 
 ### Team Members
 | Name |
