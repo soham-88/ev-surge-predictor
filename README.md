@@ -264,17 +264,19 @@ python -m venv venv
 # macOS / Linux
 # source venv/bin/activate
 
-pip install -r requirements.txt
+pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
 
 # Environment variables (Windows: copy .env.example .env)
 cp .env.example .env
 
-# Optional: retrain the models
-python pipeline/train.py
+# Trained models ship in backend/saved_models/; verify them from backend/
+python pipeline/verify_artifacts.py
 
 python -m uvicorn app.main:app --port 8000 --reload
 ```
 API docs: http://127.0.0.1:8000/docs
+
+The trained models ship in `backend/saved_models/`; verify them by running `python pipeline/verify_artifacts.py` from `backend/`. The v2 data, training, and evaluation procedure is described in [docs/MODEL_V2.md](docs/MODEL_V2.md).
 
 ### 3. Frontend (new terminal)
 ```bash
@@ -349,7 +351,7 @@ ev-surge-predictor/
 │   │   ├── routers/           # tariff router
 │   │   ├── schemas/           # Pydantic schemas
 │   │   └── services/          # vehicle tariff logic
-│   ├── pipeline/              # train.py, train_lstm.py, verify_artifacts.py
+│   ├── pipeline/              # v2 data generator, training, evaluation and verification scripts (see docs/MODEL_V2.md)
 │   └── saved_models/          # trained artifacts and metrics
 ├── frontend/
 │   ├── Dockerfile             # Multi-stage Node 20 builder -> Nginx production
@@ -360,7 +362,7 @@ ev-surge-predictor/
 │       ├── pages/             # ControlCenter, ShapPage, SandboxPage, BatchAnalysis, TariffLab
 │       ├── services/api.ts    # API client with JWT handling and telemetry scenarios
 │       └── types/             # TypeScript models
-└── docs/                      # screenshots, audit report, specification, sample-data/
+└── docs/                      # database, time, and model documentation, screenshots, and sample CSVs
 ```
 
 ---
